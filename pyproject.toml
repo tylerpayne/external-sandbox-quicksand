@@ -31,14 +31,8 @@ dependencies = [
     "quicksand-core==0.16.0",
     "quicksand-kernel==0.1.1",
     "quicksand-qemu==0.5.13",
-    "quicksand-alpine==0.11.1",
     "truststore>=0.10,<1",
 ]
-
-[project.optional-dependencies]
-# Since Quicksand 0.15.0, quicksand-ubuntu shares quicksand-kernel and fits
-# directly on PyPI (~34 MiB) without a custom package index.
-ubuntu = ["quicksand-ubuntu==0.11.1"]
 
 [project.urls]
 Homepage = "https://github.com/prime-radiant-inc/external-sandbox-quicksand"

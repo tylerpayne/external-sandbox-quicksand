@@ -1,10 +1,16 @@
-"""Guest images: a prepared Alpine save by default, or optional prepared Ubuntu.
+"""Guest images: GHCR Alpine & Ubuntu OCI images, or any OCI/PyPI ref or save.
 
-Quicksand's Alpine image has neither Bash nor Python, and Quicksand 0.15's
-Ubuntu image omits Python. The first run boots the base image once, installs
-the required packages through this server's own allow-listed proxy, and saves
-the result as a Quicksand save in the cache directory. Later runs boot the save
-directly.
+By default the server boots ``oci://ghcr.io/prime-radiant-inc/external-sandbox-quicksand-alpine:latest``,
+and ``--image ubuntu`` boots ``oci://ghcr.io/prime-radiant-inc/external-sandbox-quicksand-ubuntu:latest``.
+Both are multi-arch OCI images pulled directly by Quicksand 0.15.0+ (no Docker
+daemon or extra PyPI image wheels required), cached locally, and booted with
+``quicksand-kernel``. Both already include Bash, Python, git, ripgrep, Node.js,
+npm, uv, jq, curl, patch, unzip, and procps.
+
+When ``--packages`` requests Alpine packages beyond the pre-installed set, the
+server boots the GHCR Alpine image once, installs only the missing delta packages
+from Alpine's HTTPS repository through its own allow-listed proxy, and caches the
+save.
 """
 from __future__ import annotations
 
@@ -21,20 +27,32 @@ import sys
 import tempfile
 import time
 from dataclasses import dataclass
-from importlib.metadata import PackageNotFoundError, version
+from importlib.metadata import version
 from pathlib import Path
 
 REQUIRED_PACKAGES = ("bash", "python3")
 DEFAULT_PACKAGES = ("bash", "python3", "git", "ripgrep")
+ALPINE_DISTRO_VERSION = "3.23"
+ALPINE_OCI_IMAGE = "oci://ghcr.io/prime-radiant-inc/external-sandbox-quicksand-alpine:latest"
+ALPINE_PREINSTALLED_PACKAGES = (
+    "bash",
+    "ca-certificates",
+    "curl",
+    "git",
+    "jq",
+    "nodejs",
+    "npm",
+    "patch",
+    "procps",
+    "python3",
+    "ripgrep",
+    "unzip",
+    "uv",
+)
+UBUNTU_DISTRO_VERSION = "24.04"
+UBUNTU_OCI_IMAGE = "oci://ghcr.io/prime-radiant-inc/external-sandbox-quicksand-ubuntu:latest"
 ALPINE_REPOSITORY = "https://dl-cdn.alpinelinux.org"
 ALPINE_POLICY = {"allow": [{"origin": ALPINE_REPOSITORY, "methods": ["GET", "HEAD"]}]}
-UBUNTU_PACKAGES = ("python3",)
-UBUNTU_REPOSITORIES = (
-    "http://archive.ubuntu.com",
-    "http://security.ubuntu.com",
-    "http://ports.ubuntu.com",
-)
-UBUNTU_POLICY = {"allow": [{"origin": origin, "methods": ["GET", "HEAD"]} for origin in UBUNTU_REPOSITORIES]}
 METADATA = "external-sandbox-image.json"
 SCHEMA = 2
 PACKAGE_NAME = re.compile(r"[a-z0-9][a-z0-9+._-]{0,63}")
@@ -43,7 +61,7 @@ GUEST_HELPER = "/tmp/external-sandbox-guest-mux"
 
 @dataclass(frozen=True)
 class GuestImage:
-    reference: str  # Passed to Quicksand: a base image name or save directory.
+    reference: str  # Passed to Quicksand: a base image name, OCI/PyPI ref, or save directory.
     label: str
 
 
@@ -74,42 +92,26 @@ def host_image_arch() -> str:
     return "arm64" if get_platform_config().arch.arch_type == Architecture.ARM64 else "amd64"
 
 
-def _read_image_digest(base: Path, arch: str) -> str | None:
-    """Read the packaged image digest from manifest.json or legacy .buildhash."""
-    for candidate in (base.parent / "manifest.json", base.parent / f"manifest-{arch}.json"):
-        if candidate.is_file():
-            with contextlib.suppress(OSError, json.JSONDecodeError):
-                digest = json.loads(candidate.read_text()).get("image_sha256")
-                if isinstance(digest, str) and digest:
-                    return digest
-    buildhash = base.with_name(base.name + ".buildhash")
-    if buildhash.is_file():
-        return buildhash.read_text().strip() or None
-    return None
+def alpine_base_image() -> str:
+    return os.environ.get("EXTERNAL_SANDBOX_ALPINE_IMAGE") or ALPINE_OCI_IMAGE
 
 
-def alpine_identity(packages) -> dict:
-    """Everything that determines the prepared Alpine image's contents."""
-    import quicksand_alpine
+def ubuntu_base_image() -> str:
+    return os.environ.get("EXTERNAL_SANDBOX_UBUNTU_IMAGE") or UBUNTU_OCI_IMAGE
 
+
+def alpine_identity(packages, *, base_image=None) -> dict:
+    """Everything that determines the prepared Alpine delta image's contents."""
     arch = host_image_arch()
-    base = quicksand_alpine.image.resolve(arch, allow_auto_install=False).chain[0]
-    return {"schema": SCHEMA, "base": "alpine", "distribution": quicksand_alpine.DISTRO_VERSION,
-            "quicksandAlpine": version("quicksand-alpine"), "quicksandCore": version("quicksand-core"),
-            "buildhash": _read_image_digest(base, arch),
-            "arch": arch, "packages": list(packages)}
-
-
-def ubuntu_identity(packages=UBUNTU_PACKAGES) -> dict:
-    """Everything that determines the prepared Ubuntu image's contents."""
-    import quicksand_ubuntu
-
-    arch = host_image_arch()
-    base = quicksand_ubuntu.image.resolve(arch, allow_auto_install=False).chain[0]
-    return {"schema": SCHEMA, "base": "ubuntu", "distribution": quicksand_ubuntu.DISTRO_VERSION,
-            "quicksandUbuntu": version("quicksand-ubuntu"), "quicksandCore": version("quicksand-core"),
-            "buildhash": _read_image_digest(base, arch),
-            "arch": arch, "packages": list(packages)}
+    base = base_image or alpine_base_image()
+    return {
+        "schema": SCHEMA,
+        "base": base,
+        "distribution": ALPINE_DISTRO_VERSION,
+        "quicksandCore": version("quicksand-core"),
+        "arch": arch,
+        "packages": list(packages),
+    }
 
 
 def alpine_key(identity) -> str:
@@ -122,21 +124,11 @@ def _log(message):
 
 async def resolve_image(name="alpine", packages=None, cache_dir=None, accel="auto") -> GuestImage:
     if name == "alpine":
-        return await ensure_alpine(parse_packages(packages), cache_root(cache_dir), accel)
+        return await resolve_alpine(packages, cache_root(cache_dir), accel)
     if packages is not None:
-        raise ValueError("--packages applies only to the prepared Alpine image")
+        raise ValueError("--packages applies only to the Alpine image")
     if name == "ubuntu":
-        try:
-            version("quicksand-ubuntu")
-            import quicksand_ubuntu
-
-            quicksand_ubuntu.image.resolve(host_image_arch(), allow_auto_install=False)
-        except (PackageNotFoundError, ImportError, FileNotFoundError):
-            raise ValueError(
-                "The Ubuntu image requires the optional [ubuntu] extra: "
-                "run `uvx 'external-sandbox-quicksand[ubuntu]' --image ubuntu`"
-            ) from None
-        return await ensure_ubuntu(cache_root(cache_dir), accel)
+        return GuestImage(ubuntu_base_image(), f"ubuntu-{UBUNTU_DISTRO_VERSION}-ghcr")
     if name.startswith(("docker://", "oci://", "pypi://")):
         return GuestImage(name, name)
     # Another Quicksand image name, schemeless OCI ref (e.g. python:3.12-slim), or save directory.
@@ -145,8 +137,22 @@ async def resolve_image(name="alpine", packages=None, cache_dir=None, accel="aut
     return GuestImage(str(path.absolute()) if path.exists() else name, name)
 
 
-async def _ensure_prepared(identity: dict, label: str, root: Path, prepare_fn, accel) -> GuestImage:
-    target = root / "images" / f"{identity['base']}-{identity['distribution']}-{identity['arch']}-{alpine_key(identity)}"
+async def resolve_alpine(packages, root: Path, accel) -> GuestImage:
+    base_image = alpine_base_image()
+    base_label = f"alpine-{ALPINE_DISTRO_VERSION}-ghcr"
+    if packages is None:
+        return GuestImage(base_image, base_label)
+    requested = parse_packages(packages)
+    missing = tuple(sorted(set(requested) - set(ALPINE_PREINSTALLED_PACKAGES)))
+    if not missing:
+        return GuestImage(base_image, base_label)
+    return await ensure_alpine(missing, root, accel, base_image=base_image)
+
+
+async def ensure_alpine(packages, root: Path, accel, *, base_image=None) -> GuestImage:
+    identity = alpine_identity(packages, base_image=base_image)
+    target = root / "images" / f"alpine-{identity['distribution']}-{identity['arch']}-{alpine_key(identity)}"
+    label = f"alpine-{identity['distribution']}+{','.join(packages)}"
     if (target / METADATA).is_file():
         return GuestImage(str(target), label)
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -155,25 +161,13 @@ async def _ensure_prepared(identity: dict, label: str, root: Path, prepare_fn, a
         await asyncio.to_thread(fcntl.flock, lock.fileno(), fcntl.LOCK_EX)
         try:
             if not (target / METADATA).is_file():
-                await prepare_fn(identity, target, accel)
+                await prepare_alpine(identity, target, accel)
         finally:
             fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
     return GuestImage(str(target), label)
 
 
-async def ensure_alpine(packages, root: Path, accel) -> GuestImage:
-    identity = alpine_identity(packages)
-    label = f"alpine-{identity['distribution']}+{','.join(packages)}"
-    return await _ensure_prepared(identity, label, root, prepare_alpine, accel)
-
-
-async def ensure_ubuntu(root: Path, accel) -> GuestImage:
-    identity = ubuntu_identity()
-    label = f"ubuntu-{identity['distribution']}+{','.join(identity['packages'])}"
-    return await _ensure_prepared(identity, label, root, prepare_ubuntu, accel)
-
-
-async def _prepare_image(base_image: str, identity: dict, policy: dict, target: Path, accel, install_fn):
+async def prepare_alpine(identity, target: Path, accel):
     from quicksand_core import NetworkMode, Sandbox
     from quicksand_core.qemu.arch import MachineType
     from quicksand_core.qemu.platform import get_platform_config
@@ -182,9 +176,13 @@ async def _prepare_image(base_image: str, identity: dict, policy: dict, target: 
     from .proxy_bridge import GUEST_ADDRESS, GUEST_LISTEN, GUEST_PORT, MuxBridge, guestfwd_netdev_args
     from .proxy_policy import ProxyPolicy
 
+    packages = identity["packages"]
+    base_image = identity.get("base", alpine_base_image())
+    _log(f"preparing Alpine {identity['distribution']} image with {', '.join(packages)} "
+         f"(first run only; downloads from {ALPINE_REPOSITORY} through the managed proxy)")
     started = time.monotonic()
     staging = Path(tempfile.mkdtemp(prefix=".staging-", dir=target.parent))
-    proxy = HostProxy(ProxyPolicy.from_config(policy))
+    proxy = HostProxy(ProxyPolicy.from_config(ALPINE_POLICY))
     bridge = None
     sandbox = None
     try:
@@ -205,7 +203,7 @@ async def _prepare_image(base_image: str, identity: dict, policy: dict, target: 
         machine = (await run("uname -m")).strip()
         arch = {"aarch64": "arm64", "x86_64": "amd64"}.get(machine)
         if arch != identity["arch"]:
-            raise RuntimeError(f"Unexpected {identity['base']} guest architecture: {machine}")
+            raise RuntimeError(f"Unexpected Alpine guest architecture: {machine}")
         helper = Path(__file__).resolve().parent / "guest_bin" / f"guest-mux-linux-{arch}"
         await run(f"cat > {GUEST_HELPER} && chmod 700 {GUEST_HELPER}", stdin=helper.read_bytes())
         await run(
@@ -217,10 +215,15 @@ async def _prepare_image(base_image: str, identity: dict, policy: dict, target: 
         await run(f"setsid {GUEST_HELPER} {GUEST_LISTEN} {GUEST_ADDRESS}:{GUEST_PORT} "
                   f"</dev/null >{GUEST_HELPER}.log 2>&1 & echo $! > {GUEST_HELPER}.pid")
         await bridge.wait_ready(30)
-        installed, checks = await install_fn(run, proxy, GUEST_LISTEN)
-        # Leave nothing from this session in the saved disk: no helper or CA.
+        await run("cat /etc/ssl/certs/ca-certificates.crt - > /tmp/external-sandbox-ca.pem", stdin=proxy.ca_pem)
+        proxy_env = (f"HTTPS_PROXY=http://{GUEST_LISTEN} https_proxy=http://{GUEST_LISTEN} "
+                     "SSL_CERT_FILE=/tmp/external-sandbox-ca.pem")
+        await run(f"env {proxy_env} apk add --no-cache -- {' '.join(map(shlex.quote, packages))}", timeout=900)
+        installed = (await run("apk info -v | sort")).split()
+        checks = (await run("bash --version | head -1; python3 --version")).strip()
+        # Leave nothing from this session in the saved disk: no helper, CA or package cache.
         await run(f"kill $(cat {GUEST_HELPER}.pid) 2>/dev/null; rm -f {GUEST_HELPER} {GUEST_HELPER}.log {GUEST_HELPER}.pid "
-                  "/tmp/external-sandbox-ca.pem")
+                  "/tmp/external-sandbox-ca.pem; rm -rf /var/cache/apk/*")
         await sandbox.save("image", workspace=staging)
         metadata = {**identity, "installed": installed, "checks": checks.splitlines(),
                     "createdAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
@@ -238,38 +241,3 @@ async def _prepare_image(base_image: str, identity: dict, policy: dict, target: 
             await bridge.close()
         await proxy.close()
         shutil.rmtree(staging, ignore_errors=True)
-
-
-async def prepare_alpine(identity, target: Path, accel):
-    packages = identity["packages"]
-    _log(f"preparing Alpine {identity['distribution']} image with {', '.join(packages)} "
-         f"(first run only; downloads from {ALPINE_REPOSITORY} through the managed proxy)")
-
-    async def install(run, proxy, guest_listen):
-        await run("cat /etc/ssl/certs/ca-certificates.crt - > /tmp/external-sandbox-ca.pem", stdin=proxy.ca_pem)
-        proxy_env = (f"HTTPS_PROXY=http://{guest_listen} https_proxy=http://{guest_listen} "
-                     "SSL_CERT_FILE=/tmp/external-sandbox-ca.pem")
-        await run(f"env {proxy_env} apk add --no-cache -- {' '.join(map(shlex.quote, packages))}", timeout=900)
-        installed = (await run("apk info -v | sort")).split()
-        checks = (await run("bash --version | head -1; python3 --version")).strip()
-        await run("rm -rf /var/cache/apk/*")
-        return installed, checks
-
-    await _prepare_image("alpine", identity, ALPINE_POLICY, target, accel, install)
-
-
-async def prepare_ubuntu(identity, target: Path, accel):
-    packages = identity["packages"]
-    _log(f"preparing Ubuntu {identity['distribution']} image with {', '.join(packages)} "
-         "(first run only; downloads from Ubuntu APT repositories through the managed proxy)")
-
-    async def install(run, _proxy, guest_listen):
-        apt = f"DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::http::Proxy=http://{guest_listen}"
-        await run(f"{apt} update", timeout=300)
-        await run(f"{apt} install -y --no-install-recommends -- {' '.join(map(shlex.quote, packages))}", timeout=900)
-        installed = (await run("dpkg-query -W -f='${Package}=${Version}\\n' | sort")).splitlines()
-        checks = (await run("bash --version | head -1; python3 --version")).strip()
-        await run("rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/*")
-        return installed, checks
-
-    await _prepare_image("ubuntu", identity, UBUNTU_POLICY, target, accel, install)

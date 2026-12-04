@@ -1,5 +1,4 @@
 import json
-from importlib.metadata import PackageNotFoundError
 
 import pytest
 
@@ -15,87 +14,69 @@ def test_default_and_explicit_packages_always_include_requirements():
             images.parse_packages(bad)
 
 
-def test_identity_tracks_quicksand_image_and_packages():
-    identity = images.alpine_identity(images.parse_packages(None))
-    assert identity["base"] == "alpine" and identity["buildhash"]
-    assert identity["quicksandAlpine"] and identity["arch"] in ("arm64", "amd64")
-    other = images.alpine_identity(images.parse_packages("jq"))
+def test_identity_tracks_base_image_and_packages(monkeypatch):
+    monkeypatch.setattr(images, "host_image_arch", lambda: "arm64")
+    identity = images.alpine_identity(("sqlite",))
+    assert identity["base"] == images.ALPINE_OCI_IMAGE
+    assert identity["distribution"] == images.ALPINE_DISTRO_VERSION
+    assert identity["arch"] == "arm64"
+    other = images.alpine_identity(("make",))
     assert images.alpine_key(identity) == images.alpine_key(dict(identity))
     assert images.alpine_key(identity) != images.alpine_key(other)
 
 
-async def test_cached_alpine_save_is_reused_without_booting(tmp_path, monkeypatch):
-    identity = {"base": "alpine", "distribution": "3.23", "arch": "arm64", "packages": ["bash", "python3"], "schema": 2}
-    monkeypatch.setattr(images, "alpine_identity", lambda packages: identity)
+async def test_ghcr_alpine_boots_directly_for_default_and_preinstalled_subset(tmp_path, monkeypatch):
+    async def should_not_prepare(*args, **kwargs):
+        raise AssertionError("prepare_alpine should not run for pre-installed packages")
+
+    monkeypatch.setattr(images, "prepare_alpine", should_not_prepare)
+
+    default = await images.resolve_image("alpine", None, tmp_path)
+    assert default == images.GuestImage(images.ALPINE_OCI_IMAGE, "alpine-3.23-ghcr")
+
+    subset = await images.resolve_image("alpine", "git,ripgrep,nodejs,npm,uv,jq", tmp_path)
+    assert subset == default
+
+    monkeypatch.setenv("EXTERNAL_SANDBOX_ALPINE_IMAGE", "oci://ghcr.io/example/custom-alpine:latest")
+    overridden = await images.resolve_image("alpine", None, tmp_path)
+    assert overridden.reference == "oci://ghcr.io/example/custom-alpine:latest"
+
+
+async def test_ghcr_alpine_prepares_only_missing_delta_packages(tmp_path, monkeypatch):
+    monkeypatch.setattr(images, "host_image_arch", lambda: "arm64")
     prepared = []
 
     async def prepare(found, target, accel):
-        prepared.append(target)
+        prepared.append(found)
         target.mkdir(parents=True)
         (target / images.METADATA).write_text(json.dumps(found))
 
     monkeypatch.setattr(images, "prepare_alpine", prepare)
-    first = await images.resolve_image("alpine", "", tmp_path)
-    second = await images.resolve_image("alpine", "", tmp_path)
+    first = await images.resolve_image("alpine", "git,sqlite,jq", tmp_path)
+    second = await images.resolve_image("alpine", "git,sqlite,jq", tmp_path)
     assert first == second and len(prepared) == 1
+    assert prepared[0]["base"] == images.ALPINE_OCI_IMAGE
+    assert prepared[0]["packages"] == ["sqlite"]
     assert first.reference.startswith(str(tmp_path / "images" / "alpine-3.23-arm64-"))
-    assert first.label == "alpine-3.23+bash,python3"
+    assert first.label == "alpine-3.23+sqlite"
 
 
-async def test_cached_ubuntu_save_is_reused_without_booting(tmp_path, monkeypatch):
-    import sys
-    from types import SimpleNamespace
+async def test_ghcr_ubuntu_boots_directly_and_rejects_packages(monkeypatch):
+    default = await images.resolve_image("ubuntu")
+    assert default == images.GuestImage(images.UBUNTU_OCI_IMAGE, "ubuntu-24.04-ghcr")
 
-    identity = {"base": "ubuntu", "distribution": "24.04", "arch": "arm64", "packages": ["python3"], "schema": 2}
-    monkeypatch.setattr(images, "version", lambda name: "0.11.1")
-    monkeypatch.setattr(images, "host_image_arch", lambda: "arm64")
-    fake_ubuntu = SimpleNamespace(image=SimpleNamespace(resolve=lambda arch, allow_auto_install=False: None))
-    monkeypatch.setitem(sys.modules, "quicksand_ubuntu", fake_ubuntu)
-    monkeypatch.setattr(images, "ubuntu_identity", lambda: identity)
-    prepared = []
+    monkeypatch.setenv("EXTERNAL_SANDBOX_UBUNTU_IMAGE", "oci://ghcr.io/example/custom-ubuntu:latest")
+    overridden = await images.resolve_image("ubuntu")
+    assert overridden.reference == "oci://ghcr.io/example/custom-ubuntu:latest"
 
-    async def prepare(found, target, accel):
-        prepared.append(target)
-        target.mkdir(parents=True)
-        (target / images.METADATA).write_text(json.dumps(found))
-
-    monkeypatch.setattr(images, "prepare_ubuntu", prepare)
-    first = await images.resolve_image("ubuntu", None, tmp_path)
-    second = await images.resolve_image("ubuntu", None, tmp_path)
-    assert first == second and len(prepared) == 1
-    assert first.reference.startswith(str(tmp_path / "images" / "ubuntu-24.04-arm64-"))
-    assert first.label == "ubuntu-24.04+python3"
-
-
-def test_read_image_digest_prefers_manifest_over_legacy_buildhash(tmp_path):
-    base = tmp_path / "image.qcow2"
-    base.write_bytes(b"")
-    (tmp_path / "image.qcow2.buildhash").write_text("legacy-hash\n")
-    assert images._read_image_digest(base, "arm64") == "legacy-hash"
-
-    (tmp_path / "manifest-arm64.json").write_text(json.dumps({"image_sha256": "arch-hash"}))
-    assert images._read_image_digest(base, "arm64") == "arch-hash"
-
-    (tmp_path / "manifest.json").write_text(json.dumps({"image_sha256": "manifest-hash"}))
-    assert images._read_image_digest(base, "arm64") == "manifest-hash"
-
-
-async def test_ubuntu_is_optional_and_takes_no_packages(monkeypatch):
-    with pytest.raises(ValueError, match="only to the prepared Alpine"):
+    with pytest.raises(ValueError, match="only to the Alpine image"):
         await images.resolve_image("ubuntu", "git")
-
-    def missing(name):
-        raise PackageNotFoundError(name)
-
-    monkeypatch.setattr(images, "version", missing)
-    with pytest.raises(ValueError, match=r"external-sandbox-quicksand\[ubuntu\]"):
-        await images.resolve_image("ubuntu")
 
 
 async def test_oci_and_pypi_image_refs_pass_through_and_reject_packages():
     for ref in ("python:3.12-slim", "docker://python:3.12-slim", "oci://ghcr.io/org/app:v1", "pypi://quicksand-ubuntu"):
         assert await images.resolve_image(ref) == images.GuestImage(ref, ref)
-        with pytest.raises(ValueError, match="only to the prepared Alpine"):
+        with pytest.raises(ValueError, match="only to the Alpine image"):
             await images.resolve_image(ref, "git")
 
 
