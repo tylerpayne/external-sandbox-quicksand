@@ -1,0 +1,31 @@
+[project]
+name = "external-sandbox-quicksand-ubuntu"
+version = "0.2.0"
+description = "Pre-packaged Ubuntu 24.04 VM image for external-sandbox-quicksand"
+license = "Apache-2.0"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "quicksand-core==0.16.0",
+    "quicksand-kernel==0.1.1",
+]
+
+[project.urls]
+Homepage = "https://github.com/prime-radiant-inc/external-sandbox-quicksand"
+Repository = "https://github.com/prime-radiant-inc/external-sandbox-quicksand"
+
+[project.entry-points."quicksand.images"]
+external-sandbox-ubuntu = "external_sandbox_quicksand_ubuntu:image"
+
+[build-system]
+requires = [
+    "hatchling",
+    "quicksand-image-tools==0.8.0",
+    "quicksand-core==0.16.0",
+]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["external_sandbox_quicksand_ubuntu"]
+
+[tool.hatch.build.hooks.quicksand-image]
