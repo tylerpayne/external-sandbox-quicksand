@@ -1,7 +1,7 @@
 """Guest images: GHCR Alpine & Ubuntu OCI images, or any OCI/PyPI ref or save.
 
-By default the server boots ``oci://ghcr.io/prime-radiant-inc/external-sandbox-quicksand-alpine:3.23``,
-and ``--image ubuntu`` boots ``oci://ghcr.io/prime-radiant-inc/external-sandbox-quicksand-ubuntu:24.04``.
+By default the server boots ``oci://ghcr.io/prime-radiant-inc/external-sandbox-quicksand-alpine:latest``,
+and ``--image ubuntu`` boots ``oci://ghcr.io/prime-radiant-inc/external-sandbox-quicksand-ubuntu:latest``.
 Both are multi-arch OCI images pulled directly by Quicksand 0.15.0+ (no Docker
 daemon or extra PyPI image wheels required), cached locally, and booted with
 ``quicksand-kernel``. Both already include Bash, Python, git, ripgrep, Node.js,
@@ -33,7 +33,7 @@ from pathlib import Path
 REQUIRED_PACKAGES = ("bash", "python3")
 DEFAULT_PACKAGES = ("bash", "python3", "git", "ripgrep")
 ALPINE_DISTRO_VERSION = "3.23"
-ALPINE_OCI_IMAGE = "oci://ghcr.io/prime-radiant-inc/external-sandbox-quicksand-alpine:3.23"
+ALPINE_OCI_IMAGE = "oci://ghcr.io/prime-radiant-inc/external-sandbox-quicksand-alpine:latest"
 ALPINE_PREINSTALLED_PACKAGES = (
     "bash",
     "ca-certificates",
@@ -50,7 +50,7 @@ ALPINE_PREINSTALLED_PACKAGES = (
     "uv",
 )
 UBUNTU_DISTRO_VERSION = "24.04"
-UBUNTU_OCI_IMAGE = "oci://ghcr.io/prime-radiant-inc/external-sandbox-quicksand-ubuntu:24.04"
+UBUNTU_OCI_IMAGE = "oci://ghcr.io/prime-radiant-inc/external-sandbox-quicksand-ubuntu:latest"
 ALPINE_REPOSITORY = "https://dl-cdn.alpinelinux.org"
 ALPINE_POLICY = {"allow": [{"origin": ALPINE_REPOSITORY, "methods": ["GET", "HEAD"]}]}
 METADATA = "external-sandbox-image.json"

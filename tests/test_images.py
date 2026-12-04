@@ -37,9 +37,9 @@ async def test_ghcr_alpine_boots_directly_for_default_and_preinstalled_subset(tm
     subset = await images.resolve_image("alpine", "git,ripgrep,nodejs,npm,uv,jq", tmp_path)
     assert subset == default
 
-    monkeypatch.setenv("EXTERNAL_SANDBOX_ALPINE_IMAGE", "oci://ghcr.io/example/custom-alpine:3.23")
+    monkeypatch.setenv("EXTERNAL_SANDBOX_ALPINE_IMAGE", "oci://ghcr.io/example/custom-alpine:latest")
     overridden = await images.resolve_image("alpine", None, tmp_path)
-    assert overridden.reference == "oci://ghcr.io/example/custom-alpine:3.23"
+    assert overridden.reference == "oci://ghcr.io/example/custom-alpine:latest"
 
 
 async def test_ghcr_alpine_prepares_only_missing_delta_packages(tmp_path, monkeypatch):
@@ -65,9 +65,9 @@ async def test_ghcr_ubuntu_boots_directly_and_rejects_packages(monkeypatch):
     default = await images.resolve_image("ubuntu")
     assert default == images.GuestImage(images.UBUNTU_OCI_IMAGE, "ubuntu-24.04-ghcr")
 
-    monkeypatch.setenv("EXTERNAL_SANDBOX_UBUNTU_IMAGE", "oci://ghcr.io/example/custom-ubuntu:24.04")
+    monkeypatch.setenv("EXTERNAL_SANDBOX_UBUNTU_IMAGE", "oci://ghcr.io/example/custom-ubuntu:latest")
     overridden = await images.resolve_image("ubuntu")
-    assert overridden.reference == "oci://ghcr.io/example/custom-ubuntu:24.04"
+    assert overridden.reference == "oci://ghcr.io/example/custom-ubuntu:latest"
 
     with pytest.raises(ValueError, match="only to the Alpine image"):
         await images.resolve_image("ubuntu", "git")

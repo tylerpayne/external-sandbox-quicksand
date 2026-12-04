@@ -20,7 +20,7 @@ The VM gets two CPUs and 1 GiB of memory by default (`--cpus`, `--memory`). `--a
 
 ## Guest images
 
-**Alpine 3.23 (default, GHCR OCI image).** The default image is published as a multi-arch OCI image at `ghcr.io/prime-radiant-inc/external-sandbox-quicksand-alpine:3.23` (built from `images/alpine/Dockerfile`) and pulled directly by Quicksand 0.15.0+ without a local Docker daemon, cached locally, and booted with `quicksand-kernel`. It already includes `bash`, `python3`, `git`, `ripgrep`, `nodejs`, `npm`, `uv`, `jq`, `curl`, `patch`, `unzip`, `procps`, and `ca-certificates`, so default runs and `--packages` subsets need no first-run `apk add`:
+**Alpine 3.23 (default, GHCR OCI image).** The default image is published as a multi-arch OCI image at `ghcr.io/prime-radiant-inc/external-sandbox-quicksand-alpine:latest` (built from `images/alpine/Dockerfile`) and pulled directly by Quicksand 0.15.0+ without a local Docker daemon, cached locally, and booted with `quicksand-kernel`. It already includes `bash`, `python3`, `git`, `ripgrep`, `nodejs`, `npm`, `uv`, `jq`, `curl`, `patch`, `unzip`, `procps`, and `ca-certificates`, so default runs and `--packages` subsets need no first-run `apk add`:
 
 ```sh
 uvx external-sandbox-quicksand
@@ -28,9 +28,9 @@ uvx external-sandbox-quicksand --packages git,ripgrep,nodejs,npm,uv,jq  # alread
 uvx external-sandbox-quicksand --packages git,sqlite                   # installs only missing delta
 ```
 
-When `--packages` requests packages not already in the GHCR image, the server boots the base image once, installs only the missing delta packages from `https://dl-cdn.alpinelinux.org` through its own allow-listed proxy (only GET/HEAD to that origin), and caches the result under `~/.cache/external-sandbox-quicksand/images/`. Set `EXTERNAL_SANDBOX_ALPINE_IMAGE` to override the OCI reference (for example, to pin a digest or test a fork image), and set `--cache-dir` or `XDG_CACHE_HOME` to move the cache.
+When `--packages` requests packages not already in the GHCR image, the server boots the base image once, installs only the missing delta packages from `https://dl-cdn.alpinelinux.org` through its own allow-listed proxy (only GET/HEAD to that origin), and caches the result under `~/.cache/external-sandbox-quicksand/images/`. Set `EXTERNAL_SANDBOX_ALPINE_IMAGE` to override the OCI reference (for example, to pin a version tag or digest), and set `--cache-dir` or `XDG_CACHE_HOME` to move the cache.
 
-**Ubuntu 24.04 (GHCR OCI image).** `--image ubuntu` boots `ghcr.io/prime-radiant-inc/external-sandbox-quicksand-ubuntu:24.04` (built from `images/ubuntu/Dockerfile`) with no optional Python extra and no first-run `apt-get`. Unlike PyPI wheels (100 MB cap), GHCR carries the full toolset (`bash`, `python3`, `git`, `ripgrep`, `nodejs`, `npm`, `uv`, `jq`, `curl`, `patch`, `unzip`, `procps`, and `ca-certificates`):
+**Ubuntu 24.04 (GHCR OCI image).** `--image ubuntu` boots `ghcr.io/prime-radiant-inc/external-sandbox-quicksand-ubuntu:latest` (built from `images/ubuntu/Dockerfile`) with no optional Python extra and no first-run `apt-get`. Unlike PyPI wheels (100 MB cap), GHCR carries the full toolset (`bash`, `python3`, `git`, `ripgrep`, `nodejs`, `npm`, `uv`, `jq`, `curl`, `patch`, `unzip`, `procps`, and `ca-certificates`):
 
 ```sh
 uvx external-sandbox-quicksand --image ubuntu
