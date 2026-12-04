@@ -29,13 +29,14 @@ uvx external-sandbox-quicksand --packages git,ripgrep,nodejs,npm,uv,jq
 
 `--packages` replaces the optional package list (`bash` and `python3` are always included) and prepares a separately cached image. The cache key covers the Quicksand Alpine build, architecture and package list, so a Quicksand upgrade prepares a fresh image. Each prepared image records its installed package versions in `external-sandbox-image.json`. Alpine package versions come from the 3.23 branch at preparation time. Set `--cache-dir` or `XDG_CACHE_HOME` to move the cache.
 
-**Ubuntu 24.04 (optional `[ubuntu]` extra).** Since Quicksand 0.15.0, `quicksand-ubuntu` shares `quicksand-kernel` and fits directly on PyPI (~34 MB) without a custom package index. Because the base image omits Python, the first run installs `python3` from Ubuntu's APT repositories through the allow-listed proxy and caches the prepared save under `~/.cache/external-sandbox-quicksand/images/`:
+**Ubuntu 24.04 (optional extra).** Install the `[ubuntu]` extra (`external-sandbox-quicksand-ubuntu`, ~70 MB on PyPI) for a pre-packaged Ubuntu 24.04 rootfs booted with `quicksand-kernel` that includes `bash`, `python3`, `git`, `ripgrep`, `curl`, `ca-certificates`, `jq`, `patch`, `unzip`, and `procps`:
 
 ```sh
 uvx 'external-sandbox-quicksand[ubuntu]' --image ubuntu
+# or from a source checkout (after building the image wheel):
+uv build --wheel packages/external-sandbox-quicksand-ubuntu
+uv run --extra ubuntu external-sandbox-quicksand --image ubuntu
 ```
-
-From a source checkout, install the extra with `uv run --extra ubuntu external-sandbox-quicksand --image ubuntu`.
 
 `--image` also accepts a Quicksand save directory, provided it has `/bin/bash` and `python3`.
 
@@ -111,7 +112,7 @@ Tests marked `integration` boot real VMs and are opt-in:
 
 ```sh
 RUN_QUICKSAND_TESTS=1 uv run pytest -m integration
-RUN_QUICKSAND_TESTS=1 SANDBOX_TEST_IMAGE=ubuntu uv run --group ubuntu pytest -m integration
+RUN_QUICKSAND_TESTS=1 SANDBOX_TEST_IMAGE=ubuntu uv run --extra ubuntu pytest -m integration
 RUN_QUICKSAND_TESTS=1 RUN_SANDBOX_TOOL_IMAGE_TESTS=1 uv run pytest tests/test_proxy_integration.py
 EXTERNAL_SANDBOX_CLIENT=/absolute/path/to/external-sandbox/claude-code/external_sandbox_exec.py \
   RUN_QUICKSAND_TESTS=1 uv run pytest tests/test_legacy_client.py tests/test_real_clients.py

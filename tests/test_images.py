@@ -42,29 +42,20 @@ async def test_cached_alpine_save_is_reused_without_booting(tmp_path, monkeypatc
     assert first.label == "alpine-3.23+bash,python3"
 
 
-async def test_cached_ubuntu_save_is_reused_without_booting(tmp_path, monkeypatch):
+async def test_prepackaged_ubuntu_boots_directly_without_preparing(monkeypatch):
     import sys
     from types import SimpleNamespace
 
-    identity = {"base": "ubuntu", "distribution": "24.04", "arch": "arm64", "packages": ["python3"], "schema": 2}
-    monkeypatch.setattr(images, "version", lambda name: "0.11.1")
+    monkeypatch.setattr(images, "version", lambda name: "0.2.0")
     monkeypatch.setattr(images, "host_image_arch", lambda: "arm64")
-    fake_ubuntu = SimpleNamespace(image=SimpleNamespace(resolve=lambda arch, allow_auto_install=False: None))
-    monkeypatch.setitem(sys.modules, "quicksand_ubuntu", fake_ubuntu)
-    monkeypatch.setattr(images, "ubuntu_identity", lambda: identity)
-    prepared = []
-
-    async def prepare(found, target, accel):
-        prepared.append(target)
-        target.mkdir(parents=True)
-        (target / images.METADATA).write_text(json.dumps(found))
-
-    monkeypatch.setattr(images, "prepare_ubuntu", prepare)
-    first = await images.resolve_image("ubuntu", None, tmp_path)
-    second = await images.resolve_image("ubuntu", None, tmp_path)
-    assert first == second and len(prepared) == 1
-    assert first.reference.startswith(str(tmp_path / "images" / "ubuntu-24.04-arm64-"))
-    assert first.label == "ubuntu-24.04+python3"
+    fake_ubuntu = SimpleNamespace(
+        IMAGE_NAME="external-sandbox-ubuntu",
+        DISTRO_VERSION="24.04",
+        image=SimpleNamespace(resolve=lambda arch, allow_auto_install=False: None),
+    )
+    monkeypatch.setitem(sys.modules, "external_sandbox_quicksand_ubuntu", fake_ubuntu)
+    result = await images.resolve_image("ubuntu")
+    assert result == images.GuestImage("external-sandbox-ubuntu", "ubuntu-24.04")
 
 
 def test_read_image_digest_prefers_manifest_over_legacy_buildhash(tmp_path):
