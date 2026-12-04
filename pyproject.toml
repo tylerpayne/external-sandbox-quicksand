@@ -31,7 +31,7 @@ dependencies = [
     "quicksand-core==0.16.0",
     "quicksand-kernel==0.1.1",
     "quicksand-qemu==0.5.13",
-    "quicksand-alpine==0.11.1",
+    "external-sandbox-quicksand-alpine==0.2.0",
     "truststore>=0.10,<1",
 ]
 
@@ -47,7 +47,7 @@ Issues = "https://github.com/prime-radiant-inc/external-sandbox-quicksand/issues
 Changelog = "https://github.com/prime-radiant-inc/external-sandbox-quicksand/releases"
 
 [dependency-groups]
-dev = ["pytest>=8", "pytest-asyncio>=1", "websockets>=15", "ruff>=0.12"]
+dev = ["pytest>=8", "pytest-asyncio>=1", "websockets>=15", "ruff>=0.12", "quicksand-image-tools==0.8.0"]
 
 [project.scripts]
 external-sandbox-quicksand = "external_sandbox_quicksand.cli:main"
@@ -55,6 +55,12 @@ external-sandbox-quicksand = "external_sandbox_quicksand.cli:main"
 [build-system]
 requires = ["uv_build>=0.12.9,<0.13.0"]
 build-backend = "uv_build"
+
+[tool.uv.workspace]
+members = ["packages/external-sandbox-quicksand-alpine"]
+
+[tool.uv.sources]
+external-sandbox-quicksand-alpine = { workspace = true }
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"

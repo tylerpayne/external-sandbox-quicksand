@@ -1,0 +1,90 @@
+name: Build & Publish Image Wheels
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish built wheels to PyPI (requires Trusted Publishing)
+        type: boolean
+        default: false
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  build-wheels:
+    strategy:
+      fail-fast: false
+      matrix:
+        package:
+          - external-sandbox-quicksand-alpine
+        arch:
+          - amd64
+          - arm64
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+            retags: >-
+              manylinux_2_17_x86_64.manylinux2014_x86_64
+              macosx_10_15_x86_64
+              win_amd64
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+            retags: >-
+              manylinux_2_17_aarch64.manylinux2014_aarch64
+              macosx_11_0_arm64
+              win_arm64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.3.3
+        with:
+          python-version: '3.12'
+      - name: Build platform wheel via quicksand-image Hatch plugin
+        env:
+          QUICKSAND_TARGET_ARCH: ${{ matrix.arch }}
+        run: |
+          uv build --wheel --out-dir dist-raw "packages/${{ matrix.package }}"
+      - name: Retag OS-agnostic qcow2 wheel for Linux, macOS, and Windows
+        run: |
+          mkdir -p dist
+          for whl in dist-raw/*.whl; do
+            for tag in ${{ matrix.retags }}; do
+              cp "$whl" "dist/$(basename "$whl")"
+              uvx --from wheel wheel tags --platform-tag "$tag" --remove "dist/$(basename "$whl")"
+            done
+          done
+          ls -lh dist/
+      - name: Verify wheels stay below PyPI's 100 MiB file limit
+        run: |
+          python3 - <<'EOF'
+          from pathlib import Path
+          limit = 100 * 1024 * 1024
+          for whl in sorted(Path("dist").glob("*.whl")):
+              size = whl.stat().st_size
+              print(f"{whl.name}: {size / (1024 * 1024):.2f} MiB")
+              assert size < limit, f"{whl.name} exceeds PyPI's 100 MiB wheel limit"
+          EOF
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.package }}-wheels-${{ matrix.arch }}
+          path: dist/*.whl
+
+  publish:
+    if: github.event_name == 'release' || inputs.publish == true
+    needs: build-wheels
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: '*-wheels-*'
+          merge-multiple: true
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: dist/
