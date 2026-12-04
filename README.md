@@ -20,22 +20,23 @@ The VM gets two CPUs and 1 GiB of memory by default (`--cpus`, `--memory`). `--a
 
 ## Guest images
 
-**Alpine (default).** Quicksand's Alpine 3.23 image lacks Bash and Python, which the protocol and agent need. On first use, the server boots that image once, installs `bash`, `python3`, `git` and `ripgrep` from `https://dl-cdn.alpinelinux.org` through its own allow-listed proxy (only GET/HEAD to that origin), and saves the result as a Quicksand save under `~/.cache/external-sandbox-quicksand/images/`. On an Apple silicon Mac this took about seven seconds and produced a 65 MB save; later starts boot it directly and serve requests in about a second.
+**Alpine 3.23 (default, GHCR OCI image).** The default image is published as a multi-arch OCI image at `ghcr.io/prime-radiant-inc/external-sandbox-quicksand-alpine:3.23` (built from `images/alpine/Dockerfile`) and pulled directly by Quicksand 0.15.0+ without a local Docker daemon, cached locally, and booted with `quicksand-kernel`. It already includes `bash`, `python3`, `git`, `ripgrep`, `nodejs`, `npm`, `uv`, `jq`, `curl`, `patch`, `unzip`, `procps`, and `ca-certificates`, so default runs and `--packages` subsets need no first-run `apk add`:
 
 ```sh
-uvx external-sandbox-quicksand --prepare-image                  # prepare now, then exit
-uvx external-sandbox-quicksand --packages git,ripgrep,nodejs,npm,uv,jq
+uvx external-sandbox-quicksand
+uvx external-sandbox-quicksand --packages git,ripgrep,nodejs,npm,uv,jq  # already pre-installed
+uvx external-sandbox-quicksand --packages git,sqlite                   # installs only missing delta
 ```
 
-`--packages` replaces the optional package list (`bash` and `python3` are always included) and prepares a separately cached image. The cache key covers the Quicksand Alpine build, architecture and package list, so a Quicksand upgrade prepares a fresh image. Each prepared image records its installed package versions in `external-sandbox-image.json`. Alpine package versions come from the 3.23 branch at preparation time. Set `--cache-dir` or `XDG_CACHE_HOME` to move the cache.
+When `--packages` requests packages not already in the GHCR image, the server boots the base image once, installs only the missing delta packages from `https://dl-cdn.alpinelinux.org` through its own allow-listed proxy (only GET/HEAD to that origin), and caches the result under `~/.cache/external-sandbox-quicksand/images/`. Set `EXTERNAL_SANDBOX_ALPINE_IMAGE` to override the OCI reference (for example, to pin a digest or test a fork image), and set `--cache-dir` or `XDG_CACHE_HOME` to move the cache.
 
-**Ubuntu 24.04 (optional `[ubuntu]` extra).** Since Quicksand 0.15.0, `quicksand-ubuntu` shares `quicksand-kernel` and fits directly on PyPI (~34 MB) without a custom package index. Because the base image omits Python, the first run installs `python3` from Ubuntu's APT repositories through the allow-listed proxy and caches the prepared save under `~/.cache/external-sandbox-quicksand/images/`:
+**Ubuntu 24.04 (GHCR OCI image).** `--image ubuntu` boots `ghcr.io/prime-radiant-inc/external-sandbox-quicksand-ubuntu:24.04` (built from `images/ubuntu/Dockerfile`) with no optional Python extra and no first-run `apt-get`. Unlike PyPI wheels (100 MB cap), GHCR carries the full toolset (`bash`, `python3`, `git`, `ripgrep`, `nodejs`, `npm`, `uv`, `jq`, `curl`, `patch`, `unzip`, `procps`, and `ca-certificates`):
 
 ```sh
-uvx 'external-sandbox-quicksand[ubuntu]' --image ubuntu
+uvx external-sandbox-quicksand --image ubuntu
 ```
 
-From a source checkout, install the extra with `uv run --extra ubuntu external-sandbox-quicksand --image ubuntu`.
+Set `EXTERNAL_SANDBOX_UBUNTU_IMAGE` to override the Ubuntu OCI reference.
 
 **OCI and PyPI images.** Quicksand 0.15.0+ can pull OCI registry images directly without a local Docker daemon — using schemeless refs (`python:3.12-slim`, `ghcr.io/org/app:v1`) or explicit `oci://` / `docker://` / `pypi://` schemes — and boot them with its bundled kernel, provided the image contains `/bin/bash` and `python3`:
 
