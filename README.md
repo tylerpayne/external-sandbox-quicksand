@@ -20,14 +20,15 @@ The VM gets two CPUs and 1 GiB of memory by default (`--cpus`, `--memory`). `--a
 
 ## Guest images
 
-**Alpine (default).** Quicksand's Alpine 3.23 image lacks Bash and Python, which the protocol and agent need. On first use, the server boots that image once, installs `bash`, `python3`, `git` and `ripgrep` from `https://dl-cdn.alpinelinux.org` through its own allow-listed proxy (only GET/HEAD to that origin), and saves the result as a Quicksand save under `~/.cache/external-sandbox-quicksand/images/`. On an Apple silicon Mac this took about seven seconds and produced a 65 MB save; later starts boot it directly and serve requests in about a second.
+**Alpine 3.23 (default, pre-packaged PyPI wheel).** The companion `external-sandbox-quicksand-alpine` wheel bundles a pre-built Alpine 3.23 rootfs (~64 MB, sharing `quicksand-kernel`) with `bash`, `python3`, `git`, `ripgrep`, `nodejs`, `npm`, `uv`, `jq`, `curl`, `patch`, `unzip`, `procps`, and `ca-certificates`. Default runs and `--packages` subsets boot directly with zero first-run network access:
 
 ```sh
-uvx external-sandbox-quicksand --prepare-image                  # prepare now, then exit
-uvx external-sandbox-quicksand --packages git,ripgrep,nodejs,npm,uv,jq
+uvx external-sandbox-quicksand
+uvx external-sandbox-quicksand --packages git,ripgrep,nodejs,npm,uv,jq  # already pre-installed
+uvx external-sandbox-quicksand --packages git,sqlite                   # installs only missing delta
 ```
 
-`--packages` replaces the optional package list (`bash` and `python3` are always included) and prepares a separately cached image. The cache key covers the Quicksand Alpine build, architecture and package list, so a Quicksand upgrade prepares a fresh image. Each prepared image records its installed package versions in `external-sandbox-image.json`. Alpine package versions come from the 3.23 branch at preparation time. Set `--cache-dir` or `XDG_CACHE_HOME` to move the cache.
+When `--packages` requests packages not already in the companion wheel, the server boots the pre-packaged image once, installs only the missing delta packages from `https://dl-cdn.alpinelinux.org` through its own allow-listed proxy (only GET/HEAD to that origin), and caches the result under `~/.cache/external-sandbox-quicksand/images/`. Set `--cache-dir` or `XDG_CACHE_HOME` to move the cache.
 
 **Ubuntu 24.04 (optional `[ubuntu]` extra).** Since Quicksand 0.15.0, `quicksand-ubuntu` shares `quicksand-kernel` and fits directly on PyPI (~34 MB) without a custom package index. Because the base image omits Python, the first run installs `python3` from Ubuntu's APT repositories through the allow-listed proxy and caches the prepared save under `~/.cache/external-sandbox-quicksand/images/`:
 

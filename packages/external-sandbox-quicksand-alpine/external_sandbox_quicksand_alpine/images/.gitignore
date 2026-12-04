@@ -1,0 +1,6 @@
+arm64/
+amd64/
+*.qcow2
+*.buildhash
+*.tmp
+manifest*.json

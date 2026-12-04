@@ -88,14 +88,28 @@ def _read_image_digest(base: Path, arch: str) -> str | None:
     return None
 
 
+def _alpine_base_provider():
+    """Return the installed Alpine base image module, preferring the pre-packaged wheel."""
+    try:
+        import external_sandbox_quicksand_alpine
+
+        external_sandbox_quicksand_alpine.image.resolve(host_image_arch(), allow_auto_install=False)
+        return external_sandbox_quicksand_alpine, "external-sandbox-quicksand-alpine"
+    except (ImportError, FileNotFoundError):
+        import quicksand_alpine
+
+        return quicksand_alpine, "quicksand-alpine"
+
+
 def alpine_identity(packages) -> dict:
     """Everything that determines the prepared Alpine image's contents."""
-    import quicksand_alpine
-
+    provider, package_name = _alpine_base_provider()
     arch = host_image_arch()
-    base = quicksand_alpine.image.resolve(arch, allow_auto_install=False).chain[0]
-    return {"schema": SCHEMA, "base": "alpine", "distribution": quicksand_alpine.DISTRO_VERSION,
-            "quicksandAlpine": version("quicksand-alpine"), "quicksandCore": version("quicksand-core"),
+    base = provider.image.resolve(arch, allow_auto_install=False).chain[0]
+    base_name = getattr(provider, "IMAGE_NAME", "alpine")
+    return {"schema": SCHEMA, "base": base_name, "distribution": provider.DISTRO_VERSION,
+            "basePackage": package_name, "baseVersion": version(package_name),
+            "quicksandCore": version("quicksand-core"),
             "buildhash": _read_image_digest(base, arch),
             "arch": arch, "packages": list(packages)}
 
@@ -122,9 +136,9 @@ def _log(message):
 
 async def resolve_image(name="alpine", packages=None, cache_dir=None, accel="auto") -> GuestImage:
     if name == "alpine":
-        return await ensure_alpine(parse_packages(packages), cache_root(cache_dir), accel)
+        return await resolve_alpine(packages, cache_root(cache_dir), accel)
     if packages is not None:
-        raise ValueError("--packages applies only to the prepared Alpine image")
+        raise ValueError("--packages applies only to the Alpine image")
     if name == "ubuntu":
         try:
             version("quicksand-ubuntu")
@@ -140,6 +154,22 @@ async def resolve_image(name="alpine", packages=None, cache_dir=None, accel="aut
     # Another Quicksand image name or save directory. It must provide bash and python3.
     path = Path(name).expanduser()
     return GuestImage(str(path.absolute()) if path.exists() else name, name)
+
+
+async def resolve_alpine(packages, root: Path, accel) -> GuestImage:
+    provider, _ = _alpine_base_provider()
+    preinstalled = set(getattr(provider, "PREINSTALLED_PACKAGES", ()))
+    if preinstalled:
+        base_name = getattr(provider, "IMAGE_NAME", "alpine")
+        base_label = f"alpine-{provider.DISTRO_VERSION}-prepackaged"
+        if packages is None:
+            return GuestImage(base_name, base_label)
+        requested = parse_packages(packages)
+        missing = tuple(sorted(set(requested) - preinstalled))
+        if not missing:
+            return GuestImage(base_name, base_label)
+        return await ensure_alpine(missing, root, accel)
+    return await ensure_alpine(parse_packages(packages), root, accel)
 
 
 async def _ensure_prepared(identity: dict, label: str, root: Path, prepare_fn, accel) -> GuestImage:
@@ -239,6 +269,7 @@ async def _prepare_image(base_image: str, identity: dict, policy: dict, target: 
 
 async def prepare_alpine(identity, target: Path, accel):
     packages = identity["packages"]
+    base_image = identity.get("base", "alpine")
     _log(f"preparing Alpine {identity['distribution']} image with {', '.join(packages)} "
          f"(first run only; downloads from {ALPINE_REPOSITORY} through the managed proxy)")
 
@@ -252,7 +283,7 @@ async def prepare_alpine(identity, target: Path, accel):
         await run("rm -rf /var/cache/apk/*")
         return installed, checks
 
-    await _prepare_image("alpine", identity, ALPINE_POLICY, target, accel, install)
+    await _prepare_image(base_image, identity, ALPINE_POLICY, target, accel, install)
 
 
 async def prepare_ubuntu(identity, target: Path, accel):
